@@ -34,9 +34,6 @@ import java.util.logging.Logger;
  */
 final class GatechaServer {
 
-    /** Longest challenge lifetime accepted, in seconds. */
-    static final long MAX_CHALLENGE_AGE_SECONDS = 3600;
-
     private static final String CHALLENGE_PATH = "/api/v1/challenge";
     private static final String VERIFY_PATH = "/api/v1/verify";
     private static final List<String> ALGORITHMS = List.of("SHA-256", "SHA-384", "SHA-512");
@@ -54,8 +51,7 @@ final class GatechaServer {
 
     /**
      * The URL the widget fetches the challenge from. {@code serverUrl} is the base URL of the
-     * GateCHA instance; a URL that already points at the challenge endpoint is accepted too, and
-     * its {@code apiKey} parameter is used when no key is configured separately.
+     * GateCHA instance; a URL that already points at the challenge endpoint is accepted too.
      */
     static String challengeUrl(String serverUrl, String apiKey) {
         return endpoint(serverUrl, apiKey, CHALLENGE_PATH);
@@ -88,29 +84,16 @@ final class GatechaServer {
         return url;
     }
 
-    /** The API key to use: the configured one, or the one in the server URL's query. */
-    static String apiKey(String serverUrl, String apiKey) {
-        if (apiKey != null && !apiKey.isBlank()) {
-            return apiKey.trim();
-        }
-        for (String pair : query(serverUrl).split("&")) {
-            int equals = pair.indexOf('=');
-            if (equals > 0 && "apiKey".equals(pair.substring(0, equals))) {
-                return pair.substring(equals + 1);
-            }
-        }
-        return "";
-    }
-
     /**
      * True only for a payload GateCHA accepts: a signed v1 payload whose challenge has not
-     * expired, and whose expiry is not further away than {@link #MAX_CHALLENGE_AGE_SECONDS}.
+     * expired, and whose expiry is not further away than {@link AltchaStep#MAX_TTL}, so the single-use entry
+     * always outlives the challenge.
      */
     static boolean verify(String serverUrl, String apiKey, String payload, long nowSeconds) {
         if (payload == null || payload.isBlank() || serverUrl == null || serverUrl.isBlank()) {
             return false;
         }
-        String key = apiKey(serverUrl, apiKey);
+        String key = trimmed(apiKey);
         if (key.isEmpty()) {
             return false;
         }
@@ -144,7 +127,7 @@ final class GatechaServer {
         if (expires <= nowSeconds) {
             return false;
         }
-        if (expires > nowSeconds + MAX_CHALLENGE_AGE_SECONDS) {
+        if (expires > nowSeconds + AltchaStep.MAX_TTL) {
             return false;
         }
         return remoteVerify(endpoint(serverUrl, key, VERIFY_PATH), payload);
@@ -234,17 +217,14 @@ final class GatechaServer {
 
     private static String endpoint(String serverUrl, String apiKey, String path) {
         StringBuilder url = new StringBuilder(baseUrl(serverUrl)).append(path);
-        String key = apiKey(serverUrl, apiKey);
+        String key = trimmed(apiKey);
         if (!key.isEmpty()) {
             url.append("?apiKey=").append(URLEncoder.encode(key, StandardCharsets.UTF_8));
         }
         return url.toString();
     }
 
-    /** The query of a URL, without the leading question mark. */
-    private static String query(String serverUrl) {
-        String url = serverUrl == null ? "" : serverUrl.trim();
-        int question = url.indexOf('?');
-        return question < 0 ? "" : url.substring(question + 1);
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
     }
 }

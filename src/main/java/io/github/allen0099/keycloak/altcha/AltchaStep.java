@@ -40,7 +40,8 @@ final class AltchaStep {
     static final String API_KEY = "altchaApiKey";
 
     private static final String NOTE = "altcha.challenge";
-    private static final long MAX_TTL = 3600;
+    /** Longest challenge lifetime, and how long a used challenge is remembered. */
+    static final long MAX_TTL = 3600;
     private static final Logger LOG = Logger.getLogger(AltchaStep.class.getName());
     private static final AtomicBoolean INCOMPLETE_SERVER_WARNED = new AtomicBoolean();
 

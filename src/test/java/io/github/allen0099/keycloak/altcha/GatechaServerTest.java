@@ -100,9 +100,6 @@ class GatechaServerTest {
         // no key, no query
         assertEquals("https://captcha.example.com/api/v1/challenge",
                 GatechaServer.challengeUrl("https://captcha.example.com", ""));
-        // the key of the URL is used when none is configured
-        assertEquals("https://captcha.example.com/api/v1/verify?apiKey=gk_2",
-                GatechaServer.verifyUrl("https://captcha.example.com/api/v1/challenge?apiKey=gk_2", ""));
     }
 
     @Test
@@ -147,7 +144,7 @@ class GatechaServerTest {
     @Test
     void anExpiryTooFarInTheFutureIsRejected() throws Exception {
         assertFalse(GatechaServer.verify(
-                        baseUrl, "gk_1", payload(NOW + GatechaServer.MAX_CHALLENGE_AGE_SECONDS + 1, "s"), NOW),
+                        baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL + 1, "s"), NOW),
                 "longer than allowed");
         assertFalse(GatechaServer.verify(baseUrl, "gk_1", payload(NOW - 1, "s"), NOW), "expired");
         assertEquals(0, verifyCalls.get());
@@ -156,7 +153,7 @@ class GatechaServerTest {
     @Test
     void anExpiryWithinTheAllowedRangeIsAccepted() throws Exception {
         assertTrue(GatechaServer.verify(
-                baseUrl, "gk_1", payload(NOW + GatechaServer.MAX_CHALLENGE_AGE_SECONDS, "s"), NOW));
+                baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL, "s"), NOW));
     }
 
     @Test
