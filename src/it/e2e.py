@@ -8,8 +8,11 @@ full  : creates a throwaway realm through the Admin REST API (user, client, flow
 smoke : read-only against an existing realm: loads the login page, checks a challenge is
         issued, solves it and submits it. Works with the test theme and with Keycloakify
         themes (challenge read from the kcContext object).
+        With --gatecha-url, full also switches the login step to that GateCHA server for a round
+        (key created through GateCHA's admin API) and back.
 
-  python3 src/it/e2e.py full --base-url http://127.0.0.1:8080 --admin-user admin --admin-password admin
+  python3 src/it/e2e.py full --base-url http://127.0.0.1:8080 --admin-user admin --admin-password admin \\
+      [--gatecha-url http://127.0.0.1:8081 --gatecha-admin-password ...]
   python3 src/it/e2e.py smoke --base-url https://sso.example.org --realm myrealm \\
       --client-id account-console --redirect-uri https://sso.example.org/realms/myrealm/account/ \\
       [--username u --password p] [--resolve sso.example.org:443:192.0.2.10]
@@ -58,6 +61,25 @@ def tamper(payload):
     body = json.loads(base64.b64decode(payload))
     key = body["solution"]["derivedKey"]
     body["solution"]["derivedKey"] = key[:-1] + ("0" if key[-1] != "0" else "1")
+    return base64.b64encode(json.dumps(body).encode()).decode()
+
+
+def solve_v1(challenge_json):
+    """Return the widget's payload for an ALTCHA v1 challenge, the format GateCHA issues."""
+    c = json.loads(challenge_json)
+    algorithm = c["algorithm"]
+    for number in range(int(c.get("maxNumber") or c.get("maxnumber") or 1_000_000) + 1):
+        digest = hashlib.new(algorithm.replace("-", "").lower(), f"{c['salt']}{number}".encode()).hexdigest()
+        if digest == c["challenge"]:
+            body = {"algorithm": algorithm, "challenge": c["challenge"], "number": number,
+                    "salt": c["salt"], "signature": c["signature"], "took": 1}
+            return base64.b64encode(json.dumps(body).encode()).decode()
+    raise AssertionError("no solution")
+
+
+def tamper_v1(payload):
+    body = json.loads(base64.b64decode(payload))
+    body["number"] += 1
     return base64.b64encode(json.dumps(body).encode()).decode()
 
 
@@ -224,6 +246,15 @@ class Admin:
         return self._call(method, f"{self.base}/admin/realms{path}", body)
 
 
+def gatecha_post(url, body, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
 def q(s):
     return urllib.parse.quote(s, safe="")
 
@@ -292,14 +323,31 @@ def run_full(args):
     c = Checks()
     try:
         login_exec, user_id = setup_realm(admin, realm, args.login_theme, redirect_uri)
-        scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, args.insecure)
+        gatecha = (args.gatecha_url.rstrip("/"), args.gatecha_admin_password) if args.gatecha_url else None
+        scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, args.insecure, gatecha)
     finally:
         if not args.keep:
             admin("DELETE", f"/{realm}")
     return c.summary()
 
 
-def scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, insecure):
+def race(post, b, page, payload):
+    """Submit one payload 5 times at once; return how many got past the captcha."""
+    barrier, results = threading.Barrier(5), []
+
+    def racer():
+        barrier.wait()
+        results.append(post(b, page, password="wrong", payload=payload, username="nobody"))
+
+    threads = [threading.Thread(target=racer) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return sum(is_invalid_credentials(r) for r in results)
+
+
+def scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, insecure, gatecha=None):
     url = auth_url(base, realm, "altcha-e2e", redirect_uri)
 
     def failures():
@@ -357,19 +405,7 @@ def scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, insecure
     through = []
     for _ in range(5):
         b, page = open_login()
-        payload = solve(page.challenge)
-        barrier, results = threading.Barrier(5), []
-
-        def racer():
-            barrier.wait()
-            results.append(post(b, page, password="wrong", payload=payload, username="nobody"))
-
-        threads = [threading.Thread(target=racer) for _ in range(5)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        through.append(sum(is_invalid_credentials(r) for r in results))
+        through.append(race(post, b, page, solve(page.challenge)))
     c.check("5 parallel submits of one solution -> exactly one reaches the password check (5 rounds)",
             through == [1] * 5, through)
 
@@ -410,6 +446,12 @@ def scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, insecure
     res = post(b, res, payload=solve(res.challenge))
     c.check("re-enabled: valid payload -> code", res.code(), describe(res))
 
+    if gatecha:
+        gatecha_scenarios(c, admin, realm, config_id, open_login, post, *gatecha)
+        admin("PUT", f"/{realm}/authentication/config/{config_id}",
+              {"id": config_id, "alias": "altcha-e2e-login",
+               "config": {"altchaEnabled": "true", "altchaDifficulty": "3"}})
+
     # forgot password
     b, page = open_login()
     reset = Page(*b.request(urllib.parse.urljoin(url, page.reset_url)))
@@ -448,6 +490,64 @@ def scenarios(c, base, realm, admin, login_exec, user_id, redirect_uri, insecure
             res.status == 200 and "Passkey" in res.message and not is_altcha_failure(res), describe(res))
     c.check("passkey error page carries a fresh challenge",
             res.challenge and res.challenge != page.challenge, res.challenge)
+
+
+def gatecha_scenarios(c, admin, realm, config_id, open_login, post, gatecha_url, admin_password):
+    """The login step with a real GateCHA server issuing and checking the challenges."""
+    token = gatecha_post(f"{gatecha_url}/api/admin/login",
+                         {"username": "admin", "password": admin_password})["token"]
+
+    def new_key(expire_seconds):
+        return gatecha_post(f"{gatecha_url}/api/admin/keys",
+                            {"name": f"altcha-e2e-{expire_seconds}s", "max_number": 10000,
+                             "expire_seconds": expire_seconds}, token)["key_id"]
+
+    def use(server_url, api_key):
+        admin("PUT", f"/{realm}/authentication/config/{config_id}",
+              {"id": config_id, "alias": "altcha-e2e-login",
+               "config": {"altchaEnabled": "true", "altchaServerUrl": server_url, "altchaApiKey": api_key}})
+
+    def solved(page):
+        """What the widget does: fetch the challenge from the URL in the page, then solve it."""
+        with urllib.request.urlopen(page.challenge, timeout=30) as r:
+            return solve_v1(r.read().decode())
+
+    key = new_key(300)
+    use(gatecha_url, key)
+    b, page = open_login()
+    c.check("gatecha: challenge attribute is the GateCHA challenge URL",
+            page.challenge == f"{gatecha_url}/api/v1/challenge?apiKey={key}", page.challenge)
+    payload = solved(page)
+    res = post(b, page, password="wrong", payload=payload, username="nobody")
+    c.check("gatecha: valid payload + wrong password -> invalid credentials (not altchaFailed)",
+            is_invalid_credentials(res), describe(res))
+    res = post(b, res, password="wrong", payload=payload, username="nobody")
+    c.check("gatecha: replayed payload -> altchaFailed", is_altcha_failure(res), describe(res))
+    res = post(b, res, payload=tamper_v1(solved(res)))
+    c.check("gatecha: tampered payload -> altchaFailed", is_altcha_failure(res), describe(res))
+    res = post(b, res, payload=solved(res))
+    c.check("gatecha: valid payload + password -> redirect with code", res.code(), describe(res))
+
+    through = []
+    for _ in range(3):
+        b, page = open_login()
+        through.append(race(post, b, page, solved(page)))
+    c.check("gatecha: 5 parallel submits of one solution -> exactly one reaches the password check (3 rounds)",
+            through == [1] * 3, through)
+
+    use(gatecha_url, new_key(7200))
+    b, page = open_login()
+    res = post(b, page, password="wrong", payload=solved(page), username="nobody")
+    c.check("gatecha: challenge valid for 2 h (over the 1 h limit) -> altchaFailed",
+            is_altcha_failure(res), describe(res))
+
+    # solved while GateCHA was up, submitted after it went away: the step fails closed
+    use(gatecha_url, key)
+    b, page = open_login()
+    payload = solved(page)
+    use("http://127.0.0.1:9", key)
+    res = post(b, page, payload=payload)
+    c.check("gatecha: unreachable server -> altchaFailed (fails closed)", is_altcha_failure(res), describe(res))
 
 
 def run_smoke(args):
@@ -492,6 +592,8 @@ def main():
             p.add_argument("--realm", default="altcha-e2e", help="created by the test; must not exist")
             p.add_argument("--login-theme", default="altcha-e2e")
             p.add_argument("--keep", action="store_true", help="keep the realm afterwards")
+            p.add_argument("--gatecha-url", help="also run the login step against this GateCHA server")
+            p.add_argument("--gatecha-admin-password", help="password of GateCHA's admin user")
         else:
             p.add_argument("--realm", required=True)
             p.add_argument("--client-id", default="account-console")

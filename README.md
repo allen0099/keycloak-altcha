@@ -161,9 +161,9 @@ The widget 3.x solves GateCHA's v1 challenges: it recognises a challenge in the 
 (`challenge`, `salt`, `maxNumber`, `signature`), solves it with a string counter and submits the
 v1 payload (`algorithm`, `challenge`, `number`, `salt`, `signature`) that GateCHA expects.
 
-CI does not run a GateCHA server: the unit tests check the payload rules against a stand-in for the
-verify endpoint, and the end-to-end test covers the built-in mode only. `GatechaLiveTest` checks a
-real server; see [Testing](#testing).
+CI runs the end-to-end test against a real GateCHA server too (`--gatecha-url`, see
+[Testing](#testing)): challenge URL, solve, replay, tampering, parallel submits, a challenge lifetime
+over one hour, and an unreachable server.
 
 ### Admin REST API
 
@@ -279,6 +279,11 @@ raising the cost.
     "quay.io/keycloak/keycloak:$(mvn -B -q help:evaluate -Dexpression=keycloak.version -DforceStdout)" start-dev
   python3 src/it/e2e.py full --base-url http://127.0.0.1:8080 --admin-user admin --admin-password admin
   ```
+
+  With a GateCHA server running, add `--gatecha-url http://127.0.0.1:8081 --gatecha-admin-password
+  ...`: the test creates API keys through GateCHA's admin API and runs the login step against it
+  (see the `integration` job in `.github/workflows/ci.yml`; both containers use host networking so
+  the script and Keycloak reach GateCHA at the same URL).
 
   `full` creates a throwaway realm (default `altcha-e2e`, refused if it exists, deleted afterwards
   unless `--keep`) with a test-only theme from `src/it/theme`. `smoke` is read-only and checks an
