@@ -35,9 +35,9 @@ like the built-in step. A failed check logs an event with error `invalid_captcha
 `RESET_PASSWORD_ERROR`) and shows the message `altchaFailed`. A passed check adds the detail
 `altcha=passed` to the event the request ends with (`LOGIN`, `LOGIN_ERROR` for a wrong password,
 `SEND_RESET_PASSWORD`, ...), so captcha pass and fail counts can be read from the realm's events. A
-login that finishes in a later request (OTP, required actions) does not carry the detail. A failed check is not a failed login:
-it does not count towards brute-force lockout of any user, so a wrong or missing ALTCHA cannot be
-used to lock an account. Passkey sign-ins (conditional WebAuthn UI) do not check a password and
+login that finishes in a later request (OTP, required actions) does not carry the detail. A failed
+check is not a failed login: it does not count towards brute-force lockout of any user, so a wrong
+or missing ALTCHA cannot be used to lock an account. Passkey sign-ins (conditional WebAuthn UI) do not check a password and
 skip the ALTCHA check.
 
 ## Build
@@ -47,6 +47,15 @@ mvn -B verify
 # without a local JDK:
 docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v "$PWD":/w -w /w \
   maven:3.9-eclipse-temurin-21 mvn -B -Dmaven.repo.local=/w/.m2 verify
+```
+
+`mvn verify` also checks formatting (Spotless with palantir-java-format) and member order
+(Checkstyle `DeclarationOrder`). `mvn spotless:apply` fixes the formatting. For local checks before
+each commit, and a `git blame` that skips the formatting commit:
+
+```bash
+pre-commit install
+git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
 The jar is `target/keycloak-altcha-<version>.jar`. Released jars and their `.sha256` files are
@@ -133,9 +142,6 @@ GateCHA issues) and its challenge must carry an expiry that is neither in the pa
 once; on top of that, Keycloak records the challenge in its single-use object store, which is
 atomic across a cluster.
 
-`altchaApiKey` is the only secret involved and it is public: it is sent to the browser anyway. The
-HMAC secret of the key stays in GateCHA.
-
 If `altchaServerUrl` is set but `altchaApiKey` is empty, Keycloak logs a warning and keeps issuing
 the built-in challenge instead of locking users out. In GateCHA mode `altchaDifficulty`,
 `altchaCost` and `altchaTtlSeconds` are ignored; the GateCHA key decides the difficulty and the
@@ -154,6 +160,10 @@ to the built-in challenge during an outage.
 The widget 3.x solves GateCHA's v1 challenges: it recognises a challenge in the v1 format
 (`challenge`, `salt`, `maxNumber`, `signature`), solves it with a string counter and submits the
 v1 payload (`algorithm`, `challenge`, `number`, `salt`, `signature`) that GateCHA expects.
+
+CI does not run a GateCHA server: the unit tests check the payload rules against a stand-in for the
+verify endpoint, and the end-to-end test covers the built-in mode only. `GatechaLiveTest` checks a
+real server; see [Testing](#testing).
 
 ### Admin REST API
 
@@ -224,12 +234,13 @@ The jar issues and checks challenges; the login theme renders the widget.
 
 - Proof of work raises the cost of automated submissions; it does not stop a determined attacker.
   Keep Keycloak's brute-force detection on and rate-limit the login endpoints at the proxy.
-- A challenge is valid once, for one authentication session, until it expires. Replaying a solved
-  payload, or solving a challenge from an older page, fails. Parallel submissions of one solution
+- A challenge is valid once, until it expires. In the built-in mode it is also bound to one
+  authentication session, so solving a challenge from an older page fails; a GateCHA challenge is
+  not bound to a session. Replaying a solved payload fails in both modes. Parallel submissions of one solution
   are caught too: an accepted solution is also recorded in Keycloak's single-use object store,
   which is atomic across a cluster.
-- With a GateCHA server, the API key is stored in the authenticator config. It is public and sent
-  to the browser anyway; the HMAC secret of the GateCHA key stays in GateCHA.
+- With a GateCHA server, Keycloak stores no secret: the API key in the authenticator config is
+  public and sent to the browser anyway, and the HMAC secret of the GateCHA key stays in GateCHA.
 
 ## Upgrading
 
@@ -237,8 +248,9 @@ The jar issues and checks challenges; the login theme renders the widget.
   these classes extend built-in ones. **Retest login and password reset on every Keycloak
   upgrade.** CI runs the end-to-end test against the Keycloak version in `pom.xml`, and Dependabot
   bumps that version.
-- The challenge format is ALTCHA v2 as solved by widget 3.x. A widget major upgrade must keep
-  solving v2 `SHA-256` challenges (`AltchaTest` and `src/it/e2e.py` solve exactly like the widget).
+- The built-in challenge format is ALTCHA v2 as solved by widget 3.x. A widget major upgrade must
+  keep solving v2 `SHA-256` challenges (`AltchaTest` and `src/it/e2e.py` solve exactly like the
+  widget) and, for GateCHA, v1 challenges (only `GatechaLiveTest` checks those).
 
 ## Measured solve times
 
@@ -248,7 +260,14 @@ raising the cost.
 
 ## Testing
 
-- `mvn verify` runs the unit tests.
+- `mvn verify` runs the unit tests and the formatting and member-order checks.
+- `GatechaLiveTest` solves and verifies a challenge against a running GateCHA server. It is skipped
+  unless both variables are set:
+
+  ```bash
+  GATECHA_URL=https://captcha.example.com GATECHA_API_KEY=gk_... mvn test -Dtest=GatechaLiveTest
+  ```
+
 - [`src/it/e2e.py`](src/it/e2e.py) (Python 3, standard library only) drives the real login and
   forgot-password flows over HTTP, solving challenges like the widget does:
 
@@ -257,7 +276,7 @@ raising the cost.
     -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
     -v "$PWD/target/keycloak-altcha-<version>.jar:/opt/keycloak/providers/keycloak-altcha.jar:ro" \
     -v "$PWD/src/it/theme/altcha-e2e:/opt/keycloak/themes/altcha-e2e:ro" \
-    quay.io/keycloak/keycloak:26.8.0 start-dev
+    "quay.io/keycloak/keycloak:$(mvn -B -q help:evaluate -Dexpression=keycloak.version -DforceStdout)" start-dev
   python3 src/it/e2e.py full --base-url http://127.0.0.1:8080 --admin-user admin --admin-password admin
   ```
 
