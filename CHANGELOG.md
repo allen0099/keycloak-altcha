@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/allen0099/keycloak-altcha/compare/v0.3.0...v0.3.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update keycloak to v26.8.2 ([#15](https://github.com/allen0099/keycloak-altcha/issues/15)) ([aa879c4](https://github.com/allen0099/keycloak-altcha/commit/aa879c483c00964a20ec1ad81cb1a9c19e4e44a9))
+* keep GateCHA's verify rate limit from locking out logins ([4a34ab9](https://github.com/allen0099/keycloak-altcha/commit/4a34ab9a18f7b77a0b7dfabd1c182b6730a29a57))
+
 ## [0.3.0](https://github.com/allen0099/keycloak-altcha/compare/v0.2.0...v0.3.0) (2026-12-01)
 
 
