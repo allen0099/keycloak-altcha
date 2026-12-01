@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.io.InputStreamReader;
@@ -75,6 +76,18 @@ class AltchaTest {
                 AltchaStep.TTL, "abc"));
         assertFalse(AltchaStep.enabled(config));
         assertEquals(new Altcha.Settings(4, 50, 600), AltchaStep.settings(config));
+    }
+
+    @Test
+    void externalModeNeedsBothAServerUrlAndAnApiKey() {
+        assertFalse(AltchaStep.external(null));
+        assertFalse(AltchaStep.external(new AltchaConfigModelStub(Map.of(
+                AltchaStep.SERVER_URL, "https://captcha.example.com"))));
+        assertFalse(AltchaStep.external(new AltchaConfigModelStub(Map.of(
+                AltchaStep.API_KEY, "gk_test"))));
+        assertTrue(AltchaStep.external(new AltchaConfigModelStub(Map.of(
+                AltchaStep.SERVER_URL, "https://captcha.example.com",
+                AltchaStep.API_KEY, "gk_test"))));
     }
 
     @Test

@@ -3,11 +3,15 @@
 Keycloak authenticators that require an [ALTCHA](https://altcha.org/) proof-of-work challenge to be
 solved on the login page and the forgot-password page.
 
-- **No secret key, no outbound calls.** Keycloak issues the challenge and keeps it in the current
-  authentication session. Each challenge is single use: it is removed on every check, whether the
-  check passes or not.
-- **No third-party service.** Only the ALTCHA browser widget (npm `altcha` 3.x) is used. The
-  server-side check is implemented in this repository and has no ALTCHA server-library dependency.
+- **No secret key, no outbound calls by default.** Keycloak issues the challenge and keeps it in
+  the current authentication session. Each challenge is single use: it is removed on every check,
+  whether the check passes or not.
+- **No third-party service by default.** Only the ALTCHA browser widget (npm `altcha` 3.x) is used.
+  The server-side check is implemented in this repository and has no ALTCHA server-library
+  dependency.
+- **Optional GateCHA server.** Point the widget at your own
+  [GateCHA](https://gatecha.org/) instance and give Keycloak its API key. The browser fetches the
+  challenge from GateCHA, and Keycloak posts the solved payload to GateCHA's verify endpoint.
 - **Configurable in the admin console** (or through the Admin REST API), separately for login and
   password reset.
 
@@ -17,7 +21,7 @@ solved on the login page and the forgot-password page.
 |---|---|
 | Keycloak | 26.8.x (built and integration-tested against the version in `pom.xml`) |
 | Java | 21 |
-| Widget | `altcha` 3.x, ALTCHA v2 challenges (`SHA-256`, uint32 counter) |
+| Widget | `altcha` 3.x, ALTCHA v2 challenges (`SHA-256`, uint32 counter) in the built-in mode, v1 challenges with a GateCHA server |
 
 ## What it provides
 
@@ -98,12 +102,52 @@ step. Labels and help texts are translated (English and Traditional Chinese bund
 | `altchaDifficulty` | Leading zero hex digits the solution needs; each step multiplies the work by 16 | `4` | `3`, `4` |
 | `altchaCost` | SHA-256 iterations per attempt; work grows linearly, for fine tuning | `1` | 1–1000 |
 | `altchaTtlSeconds` | How long an issued challenge stays valid | `600` | 60–3600 |
+| `altchaServerUrl` | Base URL of a GateCHA server; the browser fetches challenges from it and Keycloak posts the solved payload to it | empty (built-in) | any HTTP(S) URL |
+| `altchaApiKey` | GateCHA API key id (`gk_...`), added to the challenge and verify URLs as `apiKey=...` | empty | any string |
 
 - With no config saved, the defaults apply and ALTCHA is **on**.
 - Missing, unparsable or out-of-range values fall back to the default; they never break logins.
 - Login and password reset have **separate** configs (each is attached to its own step).
 - Settings are captured when a challenge is issued, so changing them does not break pages that are
   already open.
+
+### GateCHA server
+
+Set `altchaServerUrl` (the base URL of your [GateCHA](https://gatecha.org/) instance) and
+`altchaApiKey` (a key id `gk_...` from its dashboard) to let GateCHA issue and check the
+challenges. The widget reads the challenge URL from `altchaChallenge` and fetches the challenge
+itself; when the form is submitted, Keycloak posts the payload to GateCHA's verify endpoint:
+
+```
+GET  {altchaServerUrl}/api/v1/challenge?apiKey=gk_…      (by the browser)
+POST {altchaServerUrl}/api/v1/verify?apiKey=gk_…         (by Keycloak, body {"payload": "…"})
+```
+
+GateCHA answers the verify request with HTTP 200 and `{"ok": true}` for a solution it accepts and
+`{"ok": false}` for one it refuses — a refusal is a normal answer, not an error. Only `ok: true`
+passes the check; a transport error, another status code or an unparsable answer fails it.
+
+Before the payload is sent, it is checked here: it must be a signed ALTCHA v1 payload (the format
+GateCHA issues) and its challenge must carry an expiry that is neither in the past nor more than
+3600 seconds ahead. GateCHA refuses a challenge it has already consumed, so a solved payload works
+once; on top of that, Keycloak records the challenge in its single-use object store, which is
+atomic across a cluster.
+
+`altchaApiKey` is the only secret involved and it is public: it is sent to the browser anyway. The
+HMAC secret of the key stays in GateCHA.
+
+If `altchaServerUrl` is set but `altchaApiKey` is empty, Keycloak logs a warning and keeps issuing
+the built-in challenge instead of locking users out. In GateCHA mode `altchaDifficulty`,
+`altchaCost` and `altchaTtlSeconds` are ignored; the GateCHA key decides the difficulty and the
+challenge lifetime. Keep the key's expiry (`expire_seconds`) at 3600 seconds or less, or Keycloak
+rejects the challenge as too long-lived.
+
+For the browser to fetch the challenge, GateCHA has to allow the login page's origin (its
+`GATECHA_CORS_ALLOW_ALL` or per-key domain settings). Keycloak has to reach the verify endpoint.
+
+The widget 3.x solves GateCHA's v1 challenges: it recognises a challenge in the v1 format
+(`challenge`, `salt`, `maxNumber`, `signature`), solves it with a string counter and submits the
+v1 payload (`algorithm`, `challenge`, `number`, `salt`, `signature`) that GateCHA expects.
 
 ### Admin REST API
 
@@ -121,6 +165,10 @@ kcadm.sh create "authentication/executions/$EXECUTION_ID/config" -r "$REALM" \
 # Change it. PUT replaces the whole config: keys you leave out go back to their defaults.
 kcadm.sh update "authentication/config/$CONFIG_ID" -r "$REALM" -b \
   '{"id":"'"$CONFIG_ID"'","alias":"altcha-login","config":{"altchaEnabled":"true","altchaDifficulty":"4","altchaCost":"2","altchaTtlSeconds":"600"}}'
+
+# Or delegate challenges to your own GateCHA server:
+kcadm.sh update "authentication/config/$CONFIG_ID" -r "$REALM" -b \
+  '{"id":"'"$CONFIG_ID"'","alias":"altcha-login","config":{"altchaEnabled":"true","altchaServerUrl":"https://captcha.example.com","altchaApiKey":"gk_..."}}'
 ```
 
 `kcadm.sh get ... --fields config` does not expand map values and shows the config as empty; use a
@@ -139,9 +187,12 @@ Administrators tune these settings in the console, so automation must not reset 
 
 The jar issues and checks challenges; the login theme renders the widget.
 
-- The challenge JSON is the template attribute **`altchaChallenge`**, set on `login.ftl` and
-  `login-reset-password.ftl` only. It is **absent** when ALTCHA is disabled or the flow does not use
-  these steps; render no widget then. With Keycloakify it appears in `kcContext.altchaChallenge`.
+- The challenge JSON — or, with a GateCHA server, the challenge URL — is the template attribute
+  **`altchaChallenge`**, set on `login.ftl` and `login-reset-password.ftl` only. It is **absent**
+  when ALTCHA is disabled or the flow does not use these steps; render no widget then. With
+  Keycloakify it appears in `kcContext.altchaChallenge`. The attribute holds the challenge JSON in
+  the built-in mode and the challenge URL in the GateCHA mode, never both at once; the widget's
+  `challenge` attribute accepts either form, so the markup below works in both modes.
 - The widget must sit inside the form and submit its payload in the field **`altcha`**:
 
   ```html
@@ -171,6 +222,8 @@ The jar issues and checks challenges; the login theme renders the widget.
   payload, or solving a challenge from an older page, fails. Parallel submissions of one solution
   are caught too: an accepted solution is also recorded in Keycloak's single-use object store,
   which is atomic across a cluster.
+- With a GateCHA server, the API key is stored in the authenticator config. It is public and sent
+  to the browser anyway; the HMAC secret of the GateCHA key stays in GateCHA.
 
 ## Upgrading
 

@@ -2,6 +2,8 @@ package io.github.allen0099.keycloak.altcha;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Logger;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.provider.ProviderConfigProperty;
@@ -34,9 +36,13 @@ final class AltchaStep {
     static final String DIFFICULTY = "altchaDifficulty";
     static final String COST = "altchaCost";
     static final String TTL = "altchaTtlSeconds";
+    static final String SERVER_URL = "altchaServerUrl";
+    static final String API_KEY = "altchaApiKey";
 
     private static final String NOTE = "altcha.challenge";
     private static final long MAX_TTL = 3600;
+    private static final Logger LOG = Logger.getLogger(AltchaStep.class.getName());
+    private static final AtomicBoolean INCOMPLETE_SERVER_WARNED = new AtomicBoolean();
 
     // Labels and help texts are message keys: the admin console looks them up in the "messages"
     // bundle, which includes this jar's theme-resources/messages. (Factory display type and help
@@ -55,6 +61,12 @@ final class AltchaStep {
             .property().name(TTL).type(ProviderConfigProperty.INTEGER_TYPE)
             .label("altchaTtlLabel").helpText("altchaTtlHelp")
             .defaultValue(Altcha.Settings.DEFAULT.ttlSeconds()).add()
+            .property().name(SERVER_URL).type(ProviderConfigProperty.STRING_TYPE)
+            .label("altchaServerUrlLabel").helpText("altchaServerUrlHelp")
+            .defaultValue("").add()
+            .property().name(API_KEY).type(ProviderConfigProperty.STRING_TYPE)
+            .label("altchaApiKeyLabel").helpText("altchaApiKeyHelp")
+            .defaultValue("").add()
             .build();
 
     private AltchaStep() {}
@@ -76,33 +88,83 @@ final class AltchaStep {
 
     /** Issue a fresh challenge for the page about to be rendered (no-op when disabled). */
     static void prepare(AuthenticationFlowContext context) {
-        if (!enabled(context.getAuthenticatorConfig())) {
+        AuthenticatorConfigModel config = context.getAuthenticatorConfig();
+        if (!enabled(config)) {
             context.getAuthenticationSession().removeAuthNote(NOTE);
             return;
         }
-        Altcha.Issued issued = Altcha.issue(settings(context.getAuthenticatorConfig()), now());
+        if (external(config)) {
+            // The widget fetches the challenge from the GateCHA server itself.
+            context.getAuthenticationSession().removeAuthNote(NOTE);
+            context.form().setAttribute(
+                    ATTRIBUTE, GatechaServer.challengeUrl(serverUrl(config), apiKey(config)));
+            return;
+        }
+        warnIfServerUrlIsUnusable(config);
+        Altcha.Issued issued = Altcha.issue(settings(config), now());
         context.getAuthenticationSession().setAuthNote(NOTE, issued.record());
         context.form().setAttribute(ATTRIBUTE, issued.challengeJson());
     }
 
     /** Check the submitted payload. Consumes the challenge either way, so an answer works once. */
     static boolean passes(AuthenticationFlowContext context, String payload) {
-        if (!enabled(context.getAuthenticatorConfig())) {
+        AuthenticatorConfigModel config = context.getAuthenticatorConfig();
+        if (!enabled(config)) {
             return true;
         }
-        String record = context.getAuthenticationSession().getAuthNote(NOTE);
-        context.getAuthenticationSession().removeAuthNote(NOTE);
-        // Removing the note only stops sequential reuse: parallel requests in one auth session all
-        // read it before the removal is committed. The single-use store's putIfAbsent is atomic,
-        // cluster-wide too, so only one of them gets through. The entry outlives any challenge.
-        boolean passed = Altcha.verify(record, payload, now())
-                && context.getSession().singleUseObjects().putIfAbsent(NOTE + ":" + record, MAX_TTL);
+        boolean passed;
+        if (external(config)) {
+            // GateCHA verifies the solution and refuses a challenge it has already consumed, so
+            // the single-use store is a second layer on top of that, not the only one.
+            passed = GatechaServer.verify(serverUrl(config), apiKey(config), payload, now())
+                    && context.getSession()
+                            .singleUseObjects()
+                            .putIfAbsent(
+                                    NOTE + ":gatecha:" + GatechaServer.replayKey(payload), MAX_TTL);
+        } else {
+            warnIfServerUrlIsUnusable(config);
+            String record = context.getAuthenticationSession().getAuthNote(NOTE);
+            context.getAuthenticationSession().removeAuthNote(NOTE);
+            // Removing the note only stops sequential reuse: parallel requests in one auth session
+            // all read it before the removal is committed. The single-use store's putIfAbsent is
+            // atomic, cluster-wide too, so only one of them gets through. The entry outlives any
+            // challenge.
+            passed = Altcha.verify(record, payload, now())
+                    && context.getSession().singleUseObjects().putIfAbsent(NOTE + ":" + record, MAX_TTL);
+        }
         if (passed) {
             // Only reaches events logged in this request; a login finished later (OTP,
             // required actions) carries no detail. Persist it as an auth note if those must count.
             context.getEvent().detail(EVENT_DETAIL, EVENT_DETAIL_PASSED);
         }
         return passed;
+    }
+
+    /** With a server URL but no API key the payload cannot be checked, so the built-in mode is used. */
+    static boolean external(AuthenticatorConfigModel config) {
+        return !serverUrl(config).isEmpty() && !apiKey(config).isEmpty();
+    }
+
+    private static void warnIfServerUrlIsUnusable(AuthenticatorConfigModel config) {
+        if (!serverUrl(config).isEmpty()
+                && apiKey(config).isEmpty()
+                && INCOMPLETE_SERVER_WARNED.compareAndSet(false, true)) {
+            LOG.warning("altchaServerUrl is set without altchaApiKey; cannot verify challenges "
+                    + "with GateCHA, using the built-in challenge instead");
+        }
+    }
+
+    private static String serverUrl(AuthenticatorConfigModel config) {
+        return text(config, SERVER_URL);
+    }
+
+    private static String apiKey(AuthenticatorConfigModel config) {
+        return text(config, API_KEY);
+    }
+
+    private static String text(AuthenticatorConfigModel config, String key) {
+        String value = values(config).get(key);
+        return value == null ? "" : value.trim();
     }
 
     private static Map<String, String> values(AuthenticatorConfigModel config) {
