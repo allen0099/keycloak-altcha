@@ -63,7 +63,8 @@ class GatechaLiveTest {
         System.out.println("payload: " + payload);
 
         long now = System.currentTimeMillis() / 1000;
-        assertTrue(GatechaServer.verify(base, apiKey, payload, now), "gatecha accepts the solution");
-        assertFalse(GatechaServer.verify(base, apiKey, payload, now), "gatecha refuses the replay");
+        assertTrue(GatechaServer.solvedChallenge(payload, now) != null, "the local check passes");
+        assertTrue(GatechaServer.verify(base, apiKey, "", "", payload), "gatecha accepts the solution");
+        assertFalse(GatechaServer.verify(base, apiKey, "", "", payload), "gatecha refuses the replay");
     }
 }

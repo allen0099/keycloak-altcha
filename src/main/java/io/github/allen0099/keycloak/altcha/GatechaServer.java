@@ -2,6 +2,7 @@ package io.github.allen0099.keycloak.altcha;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -14,8 +15,6 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -27,10 +26,8 @@ import java.util.logging.Logger;
  * server also remembers the challenges it has consumed, so it rejects a replay on its own.
  *
  * <p>The browser fetches the challenge from {@code GET /api/v1/challenge} and the widget submits
- * the solved payload; Keycloak forwards that payload to the verify endpoint and nothing else. The
- * payload is checked here before it is sent: it must be a signed v1 payload and its challenge must
- * carry an expiry that is not too far in the future, so a solution cannot outlive the challenge it
- * belongs to.
+ * the solved payload. Keycloak checks the payload itself first ({@link #solvedChallenge}), records
+ * its challenge as used, and only then forwards it to the verify endpoint ({@link #verify}).
  */
 final class GatechaServer {
 
@@ -85,71 +82,51 @@ final class GatechaServer {
     }
 
     /**
-     * True only for a payload GateCHA accepts: a signed v1 payload whose challenge has not
-     * expired, and whose expiry is not further away than {@link AltchaStep#MAX_TTL}, so the single-use entry
-     * always outlives the challenge.
+     * The local half of the check, made before GateCHA is asked: a signed v1 payload whose number
+     * solves its challenge, and whose challenge has not expired and expires no further away than
+     * {@link AltchaStep#MAX_TTL}, so the single-use entry always outlives it. Returns the replay key
+     * (derived from the challenge, which the signature covers, so changing any other field cannot
+     * make an old solution look new), or null when the payload fails.
+     *
+     * <p>A payload that fails here never reaches GateCHA, so it cannot use up the verify rate
+     * limit GateCHA applies to this Keycloak.
      */
-    static boolean verify(String serverUrl, String apiKey, String payload, long nowSeconds) {
-        if (payload == null || payload.isBlank() || serverUrl == null || serverUrl.isBlank()) {
-            return false;
-        }
-        String key = trimmed(apiKey);
-        if (key.isEmpty()) {
-            return false;
+    static String solvedChallenge(String payload, long nowSeconds) {
+        if (payload == null || payload.isBlank()) {
+            return null;
         }
         JsonNode root;
         try {
             root = JSON.readTree(Base64.getDecoder().decode(payload));
         } catch (Exception e) {
-            return false;
+            return null;
         }
         if (root == null || !root.isObject()) {
-            return false;
+            return null;
         }
-        if (!ALGORITHMS.contains(root.path("algorithm").asText(""))) {
-            return false;
+        String algorithm = root.path("algorithm").asText("");
+        String challenge = root.path("challenge").asText("");
+        String salt = root.path("salt").asText("");
+        JsonNode number = root.path("number");
+        if (!ALGORITHMS.contains(algorithm)
+                || challenge.isEmpty()
+                || salt.isEmpty()
+                || !number.canConvertToLong()
+                || !number.isIntegralNumber()
+                || number.asLong() < 0
+                // a signed challenge: without the signature the payload could have been made up
+                || root.path("signature").asText("").isEmpty()) {
+            return null;
         }
-        // a signed challenge: without the signature the payload could have been made up
-        if (root.path("signature").asText("").isEmpty()) {
-            return false;
+        Long expires = expiry(salt);
+        // no expiry: the challenge could be replayed for as long as the server keeps it
+        if (expires == null || expires <= nowSeconds || expires > nowSeconds + AltchaStep.MAX_TTL) {
+            return null;
         }
-        if (root.path("challenge").asText("").isEmpty()
-                || root.path("salt").asText("").isEmpty()) {
-            return false;
+        if (!challenge.equals(hashHex(algorithm, salt + number.asLong()))) {
+            return null;
         }
-        if (root.path("number").asLong(-1) < 0) {
-            return false;
-        }
-        Long expires = expiry(root.path("salt").asText(""));
-        if (expires == null) {
-            // no expiry: the challenge could be replayed for as long as the server keeps it
-            return false;
-        }
-        if (expires <= nowSeconds) {
-            return false;
-        }
-        if (expires > nowSeconds + AltchaStep.MAX_TTL) {
-            return false;
-        }
-        return remoteVerify(endpoint(serverUrl, key, VERIFY_PATH), payload);
-    }
-
-    /**
-     * Stable key for replay protection of a payload, safe to hold in the single-use store. It is
-     * derived from the challenge the solution belongs to, which is the part GateCHA verifies, so
-     * changing any other field of the payload cannot make an old solution look new.
-     */
-    static String replayKey(String payload) {
-        try {
-            JsonNode root = JSON.readTree(Base64.getDecoder().decode(payload));
-            String challenge = root.path("challenge").asText("");
-            if (!challenge.isEmpty()) {
-                return "v1:" + challenge;
-            }
-        } catch (Exception ignored) {
-            // fall through to the whole payload
-        }
-        return "payload:" + fingerprint(payload);
+        return "v1:" + challenge;
     }
 
     /** The expiry a v1 challenge carries in its salt, or null when it has none. */
@@ -172,32 +149,41 @@ final class GatechaServer {
         return null;
     }
 
-    /** Digest of the payload, used when no challenge can be read from it. */
-    static String fingerprint(String payload) {
-        try {
-            return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8)));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     /**
      * Asks GateCHA whether the solution is valid. A refusal is a normal answer with HTTP 200 and
-     * {@code ok:false}, so only that answer passes; every other outcome (transport error, wrong
-     * status code, unparsable body) fails the check.
+     * {@code ok:false}, so only {@code ok:true} passes; every other outcome (transport error, wrong
+     * status code such as 429 for an exhausted rate limit, unparsable body) fails the check.
+     *
+     * <p>GateCHA rate-limits verify calls per source address and key. Every call comes from
+     * Keycloak, so with no {@code verifySecret} all visitors share one budget. With the key's
+     * verify secret, the visitor's {@code clientIp} is reported and GateCHA counts per visitor.
      */
-    private static boolean remoteVerify(String verifyUrl, String payload) {
+    static boolean verify(String serverUrl, String apiKey, String verifySecret, String clientIp, String payload) {
+        String key = trimmed(apiKey);
+        String secret = trimmed(verifySecret);
+        if (trimmed(serverUrl).isEmpty() || key.isEmpty() || payload == null) {
+            return false;
+        }
         try {
-            String body = JSON.writeValueAsString(Map.of("payload", payload));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(verifyUrl))
+            ObjectNode body = JSON.createObjectNode().put("payload", payload);
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(endpoint(serverUrl, key, VERIFY_PATH)))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json")
-                    .header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                    .build();
-            HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+                    .header("Accept", "application/json");
+            if (!secret.isEmpty()) {
+                request.header("Authorization", "Bearer " + secret);
+                if (clientIp != null && !clientIp.isBlank()) {
+                    body.put("client_ip", clientIp);
+                }
+            }
+            HttpResponse<String> response = CLIENT.send(
+                    request.POST(HttpRequest.BodyPublishers.ofString(
+                                    JSON.writeValueAsString(body), StandardCharsets.UTF_8))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                LOG.fine(() -> "altcha: gatecha answered HTTP " + response.statusCode());
+                LOG.warning(() -> "altcha: gatecha answered HTTP " + response.statusCode()
+                        + (response.statusCode() == 429 ? " (rate limited; see altchaVerifySecret)" : ""));
                 return false;
             }
             JsonNode root = JSON.readTree(response.body());
@@ -210,8 +196,16 @@ final class GatechaServer {
             Thread.currentThread().interrupt();
             return false;
         } catch (Exception e) {
-            LOG.log(Level.FINE, "altcha: gatecha verify request failed", e);
+            LOG.warning(() -> "altcha: gatecha verify request failed: " + e);
             return false;
+        }
+    }
+
+    private static String hashHex(String algorithm, String data) {
+        try {
+            return HEX.formatHex(MessageDigest.getInstance(algorithm).digest(data.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
         }
     }
 

@@ -500,19 +500,22 @@ def gatecha_scenarios(c, admin, realm, config_id, open_login, post, gatecha_url,
     def new_key(expire_seconds):
         return gatecha_post(f"{gatecha_url}/api/admin/keys",
                             {"name": f"altcha-e2e-{expire_seconds}s", "max_number": 10000,
-                             "expire_seconds": expire_seconds}, token)["key_id"]
+                             "expire_seconds": expire_seconds}, token)
 
-    def use(server_url, api_key):
+    def use(server_url, api_key, verify_secret=None):
+        config = {"altchaEnabled": "true", "altchaServerUrl": server_url, "altchaApiKey": api_key}
+        if verify_secret:
+            config["altchaVerifySecret"] = verify_secret
         admin("PUT", f"/{realm}/authentication/config/{config_id}",
-              {"id": config_id, "alias": "altcha-e2e-login",
-               "config": {"altchaEnabled": "true", "altchaServerUrl": server_url, "altchaApiKey": api_key}})
+              {"id": config_id, "alias": "altcha-e2e-login", "config": config})
 
     def solved(page):
         """What the widget does: fetch the challenge from the URL in the page, then solve it."""
         with urllib.request.urlopen(page.challenge, timeout=30) as r:
             return solve_v1(r.read().decode())
 
-    key = new_key(300)
+    key_record = new_key(300)
+    key = key_record["key_id"]
     use(gatecha_url, key)
     b, page = open_login()
     c.check("gatecha: challenge attribute is the GateCHA challenge URL",
@@ -535,7 +538,7 @@ def gatecha_scenarios(c, admin, realm, config_id, open_login, post, gatecha_url,
     c.check("gatecha: 5 parallel submits of one solution -> exactly one reaches the password check (3 rounds)",
             through == [1] * 3, through)
 
-    use(gatecha_url, new_key(7200))
+    use(gatecha_url, new_key(7200)["key_id"])
     b, page = open_login()
     res = post(b, page, password="wrong", payload=solved(page), username="nobody")
     c.check("gatecha: challenge valid for 2 h (over the 1 h limit) -> altchaFailed",
@@ -548,6 +551,17 @@ def gatecha_scenarios(c, admin, realm, config_id, open_login, post, gatecha_url,
     use("http://127.0.0.1:9", key)
     res = post(b, page, payload=payload)
     c.check("gatecha: unreachable server -> altchaFailed (fails closed)", is_altcha_failure(res), describe(res))
+
+    # with the key's verify secret, Keycloak reports the visitor's address (GateCHA then rate-limits
+    # per visitor). GateCHA ignores a wrong secret rather than refusing, so the header and body are
+    # checked by the unit tests; this shows the login still works and the secret stays hidden.
+    secret = gatecha_post(f"{gatecha_url}/api/admin/keys/{key_record['id']}/verify-secret", {}, token)["verify_secret"]
+    use(gatecha_url, key, secret)
+    b, page = open_login()
+    res = post(b, page, payload=solved(page))
+    c.check("gatecha: with the verify secret -> redirect with code", res.code(), describe(res))
+    shown = admin("GET", f"/{realm}/authentication/config/{config_id}")["config"].get("altchaVerifySecret")
+    c.check("gatecha: the admin API does not return the verify secret", shown and shown != secret, shown)
 
 
 def run_smoke(args):

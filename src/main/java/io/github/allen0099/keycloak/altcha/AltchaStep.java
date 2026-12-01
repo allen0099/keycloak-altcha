@@ -40,6 +40,7 @@ final class AltchaStep {
     static final String TTL = "altchaTtlSeconds";
     static final String SERVER_URL = "altchaServerUrl";
     static final String API_KEY = "altchaApiKey";
+    static final String VERIFY_SECRET = "altchaVerifySecret";
 
     /** Longest challenge lifetime, and how long a used challenge is remembered. */
     static final long MAX_TTL = 3600;
@@ -95,6 +96,13 @@ final class AltchaStep {
             .helpText("altchaApiKeyHelp")
             .defaultValue("")
             .add()
+            .property()
+            .name(VERIFY_SECRET)
+            .type(ProviderConfigProperty.PASSWORD)
+            .label("altchaVerifySecretLabel")
+            .helpText("altchaVerifySecretHelp")
+            .secret(true)
+            .add()
             .build();
 
     private AltchaStep() {}
@@ -141,12 +149,18 @@ final class AltchaStep {
         }
         boolean passed;
         if (external(config)) {
-            // GateCHA verifies the solution and refuses a challenge it has already consumed, so
-            // the single-use store is a second layer on top of that, not the only one.
-            passed = GatechaServer.verify(serverUrl(config), apiKey(config), payload, now())
-                    && context.getSession()
-                            .singleUseObjects()
-                            .putIfAbsent(NOTE + ":gatecha:" + GatechaServer.replayKey(payload), MAX_TTL);
+            // Checked here first and recorded as used before GateCHA is asked, so a forged, unsolved
+            // or replayed payload never spends the verify rate limit GateCHA applies to Keycloak.
+            // GateCHA also refuses a challenge it has already consumed.
+            String challenge = GatechaServer.solvedChallenge(payload, now());
+            passed = challenge != null
+                    && context.getSession().singleUseObjects().putIfAbsent(NOTE + ":gatecha:" + challenge, MAX_TTL)
+                    && GatechaServer.verify(
+                            serverUrl(config),
+                            apiKey(config),
+                            text(config, VERIFY_SECRET),
+                            context.getConnection().getRemoteAddr(),
+                            payload);
         } else {
             warnIfServerUrlIsUnusable(config);
             String record = context.getAuthenticationSession().getAuthNote(NOTE);

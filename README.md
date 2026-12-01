@@ -113,6 +113,7 @@ step. Labels and help texts are translated (English and Traditional Chinese bund
 | `altchaTtlSeconds` | How long an issued challenge stays valid | `600` | 60–3600 |
 | `altchaServerUrl` | Base URL of a GateCHA server; the browser fetches challenges from it and Keycloak posts the solved payload to it | empty (built-in) | any HTTP(S) URL |
 | `altchaApiKey` | GateCHA API key id (`gk_...`), added to the challenge and verify URLs as `apiKey=...` | empty | any string |
+| `altchaVerifySecret` | GateCHA verify secret (`gv_...`) of that key; lets GateCHA rate-limit per visitor (see [Rate limits](#rate-limits)). Masked in the console and the Admin REST API | empty | any string |
 
 - With no config saved, the defaults apply and ALTCHA is **on**.
 - Missing, unparsable or out-of-range values fall back to the default; they never break logins.
@@ -136,11 +137,11 @@ GateCHA answers the verify request with HTTP 200 and `{"ok": true}` for a soluti
 `{"ok": false}` for one it refuses — a refusal is a normal answer, not an error. Only `ok: true`
 passes the check; a transport error, another status code or an unparsable answer fails it.
 
-Before the payload is sent, it is checked here: it must be a signed ALTCHA v1 payload (the format
-GateCHA issues) and its challenge must carry an expiry that is neither in the past nor more than
-3600 seconds ahead. GateCHA refuses a challenge it has already consumed, so a solved payload works
-once; on top of that, Keycloak records the challenge in its single-use object store, which is
-atomic across a cluster.
+Before the payload is sent, Keycloak checks it itself: it must be a signed ALTCHA v1 payload (the
+format GateCHA issues) whose number solves its challenge, and the challenge must carry an expiry
+that is neither in the past nor more than 3600 seconds ahead. The challenge is then recorded in
+Keycloak's single-use object store (atomic across a cluster), and only a first use is sent to
+GateCHA. GateCHA refuses a challenge it has already consumed as well.
 
 If `altchaServerUrl` is set but `altchaApiKey` is empty, Keycloak logs a warning and keeps issuing
 the built-in challenge instead of locking users out. In GateCHA mode `altchaDifficulty`,
@@ -150,6 +151,24 @@ rejects the challenge as too long-lived.
 
 For the browser to fetch the challenge, GateCHA has to allow the login page's origin (its
 `GATECHA_CORS_ALLOW_ALL` or per-key domain settings). Keycloak has to reach the verify endpoint.
+
+#### Rate limits
+
+GateCHA rate-limits `/api/v1/verify` per source address and API key, 60 calls per minute by default
+(`GATECHA_RATE_LIMIT_API`), and answers `429` beyond that, which fails the login. Every verify call
+comes from Keycloak, so **without a verify secret all visitors share one budget per Keycloak
+node**: a login peak, or someone submitting solved challenges on purpose, locks everybody out.
+
+- Issue the key's **verify secret** (`gv_...`, key page in the GateCHA dashboard or
+  `POST /api/admin/keys/{id}/verify-secret`) and set it as `altchaVerifySecret`. Keycloak then sends
+  it with the visitor's address (`client_ip`), and GateCHA counts per visitor. GateCHA ignores a wrong
+  secret instead of refusing it, so a mistyped one only brings the shared budget back.
+- The visitor's address is the one Keycloak sees. Behind a reverse proxy, enable Keycloak's
+  [`proxy-headers`](https://www.keycloak.org/server/reverseproxy) option, or every visitor still
+  looks like the proxy. The proxy must then **overwrite** `X-Forwarded-For` (or `Forwarded`) rather
+  than append to what the client sent, or a client can pick a new address for every request.
+- Payloads that are malformed, unsolved, expired or already used are refused by Keycloak without a
+  call, so they do not spend the budget; each call costs the sender a solved challenge.
 
 **The step fails closed.** While GateCHA is unreachable, the widget cannot fetch a challenge and
 Keycloak cannot verify a payload, so nobody can log in or reset a password through a flow with
@@ -163,7 +182,7 @@ v1 payload (`algorithm`, `challenge`, `number`, `salt`, `signature`) that GateCH
 
 CI runs the end-to-end test against a real GateCHA server too (`--gatecha-url`, see
 [Testing](#testing)): challenge URL, solve, replay, tampering, parallel submits, a challenge lifetime
-over one hour, and an unreachable server.
+over one hour, an unreachable server, and the verify secret.
 
 ### Admin REST API
 
@@ -239,8 +258,10 @@ The jar issues and checks challenges; the login theme renders the widget.
   not bound to a session. Replaying a solved payload fails in both modes. Parallel submissions of one solution
   are caught too: an accepted solution is also recorded in Keycloak's single-use object store,
   which is atomic across a cluster.
-- With a GateCHA server, Keycloak stores no secret: the API key in the authenticator config is
-  public and sent to the browser anyway, and the HMAC secret of the GateCHA key stays in GateCHA.
+- With a GateCHA server, the API key in the authenticator config is public and sent to the browser
+  anyway, and the HMAC secret of the GateCHA key stays in GateCHA. The optional verify secret is
+  stored in the authenticator config (masked in the console and the Admin REST API); it only lets
+  Keycloak report visitor addresses to GateCHA.
 
 ## Upgrading
 
