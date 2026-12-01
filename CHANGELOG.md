@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/allen0099/keycloak-altcha/compare/v0.2.0...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* support a GateCHA server for external challenges ([#12](https://github.com/allen0099/keycloak-altcha/issues/12)) ([1ca07a9](https://github.com/allen0099/keycloak-altcha/commit/1ca07a936967a0d98e3c85a18622e431c48de831)), closes [#11](https://github.com/allen0099/keycloak-altcha/issues/11)
+
+
+### Bug Fixes
+
+* **deps:** bump the keycloak group with 2 updates ([#7](https://github.com/allen0099/keycloak-altcha/issues/7)) ([4a7236e](https://github.com/allen0099/keycloak-altcha/commit/4a7236eda451e31ac31622a40ba9e41f2b2a3ec9))
+
+
+### Documentation
+
+* note that logins fail while GateCHA is unreachable ([209f49d](https://github.com/allen0099/keycloak-altcha/commit/209f49d6fe639771aab7262e7c4b17135aaf9578))
+* tidy the README after the GateCHA and formatting changes ([f4e19c0](https://github.com/allen0099/keycloak-altcha/commit/f4e19c08f774619586d9a95f10dec07a09d8a3da))
+
 ## [0.2.0](https://github.com/allen0099/keycloak-altcha/compare/v0.1.0...v0.2.0) (2026-10-21)
 
 
