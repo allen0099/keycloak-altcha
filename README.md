@@ -267,7 +267,7 @@ The jar issues and checks challenges; the login theme renders the widget.
 
 - `Authenticator` is an internal Keycloak SPI, so Keycloak logs `KC-SERVICES0047` at startup, and
   these classes extend built-in ones. **Retest login and password reset on every Keycloak
-  upgrade.** CI runs the end-to-end test against the Keycloak version in `pom.xml`, and Dependabot
+  upgrade.** CI runs the end-to-end test against the Keycloak version in `pom.xml`, and Renovate
   bumps that version.
 - The built-in challenge format is ALTCHA v2 as solved by widget 3.x. A widget major upgrade must
   keep solving v2 `SHA-256` challenges (`AltchaTest` and `src/it/e2e.py` solve exactly like the

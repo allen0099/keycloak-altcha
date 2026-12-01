@@ -1,0 +1,85 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // Workflows pin every action to a commit SHA with a `# vX.Y.Z` comment;
+  // this keeps the pins (and their comments) up to date.
+  extends: ["config:recommended", "helpers:pinGitHubActionDigests"],
+  dependencyDashboard: {
+    enabled: true,
+  },
+  semanticCommits: "enabled",
+  semanticCommitType: "chore",
+  semanticCommitScope: "deps",
+  labels: ["dependencies"],
+  timezone: "Asia/Taipei",
+  // Non-major updates automerge (rule below) once CI passes. The delay keeps a
+  // compromised upstream release from being merged the moment it appears; a
+  // fix for a known vulnerability is not held back.
+  minimumReleaseAge: "3 days",
+  minimumReleaseAgeBehaviour: "timestamp-required",
+  internalChecksFilter: "strict",
+  vulnerabilityAlerts: {
+    minimumReleaseAge: null,
+  },
+  // main has no branch protection and GitHub auto-merge is off, so Renovate
+  // merges by itself, and only after every status check on the PR passed.
+  platformAutomerge: false,
+  customManagers: [
+    {
+      // The GateCHA server the integration job runs next to Keycloak: started
+      // with `docker run`, which no manager reads.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      matchStrings: ["(?<depName>ghcr\\.io/gatecha-org/gatecha):(?<currentValue>\\d[\\w.-]*)"],
+      datasourceTemplate: "docker",
+    },
+    {
+      // The formatter version inside the Spotless plugin configuration.
+      customType: "regex",
+      managerFilePatterns: ["/^pom\\.xml$/"],
+      matchStrings: ["<palantirJavaFormat>\\s*<version>(?<currentValue>[^<\\s]+)</version>"],
+      depNameTemplate: "com.palantir.javaformat:palantir-java-format",
+      datasourceTemplate: "maven",
+    },
+  ],
+  packageRules: [
+    {
+      // Keycloak is the runtime the jar ships against (and the image CI tests
+      // it in), so its updates are fix(deps): release-please cuts a release.
+      description: "Keycloak: one PR, released as a fix",
+      matchPackageNames: ["/^org\\.keycloak:/"],
+      groupName: "keycloak",
+      semanticCommitType: "fix",
+    },
+    {
+      description: "Group all GitHub Actions updates into a single PR",
+      matchManagers: ["github-actions"],
+      groupName: "github-actions",
+      semanticCommitType: "ci",
+    },
+    {
+      description: "GateCHA, used by the end-to-end test only",
+      matchDepNames: ["ghcr.io/gatecha-org/gatecha"],
+      semanticCommitType: "ci",
+    },
+    {
+      // A new formatter may reformat code. Its PR then fails `spotless:check`
+      // and is not automerged: run `mvn spotless:apply` on the branch and
+      // commit the result.
+      description: "palantir-java-format: may need a reformat",
+      matchDepNames: ["com.palantir.javaformat:palantir-java-format"],
+      groupName: "palantir-java-format",
+    },
+    {
+      description: "Automerge non-major updates once CI passes",
+      matchUpdateTypes: ["minor", "patch", "pin", "digest"],
+      automerge: true,
+      automergeType: "pr",
+    },
+    {
+      description: "Major updates always require manual review",
+      matchUpdateTypes: ["major"],
+      automerge: false,
+      labels: ["dependencies", "major-update"],
+    },
+  ],
+}

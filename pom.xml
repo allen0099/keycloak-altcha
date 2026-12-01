@@ -59,7 +59,7 @@
         <version>3.12.0</version>
         <configuration>
           <java>
-            <!-- pinned: a new formatter version may reformat code, so bump it on purpose -->
+            <!-- Renovate bumps it; a new version may reformat code, see .github/renovate.json5 -->
             <palantirJavaFormat>
               <version>2.103.0</version>
             </palantirJavaFormat>
