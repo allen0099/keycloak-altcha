@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/allen0099/keycloak-altcha/compare/v0.3.1...v0.3.2) (2026-12-01)
+
+
+### Documentation
+
+* add community health files ([1e580fb](https://github.com/allen0099/keycloak-altcha/commit/1e580fb85dc27301943709f183947cd75d753494))
+
 ## [0.3.1](https://github.com/allen0099/keycloak-altcha/compare/v0.3.0...v0.3.1) (2026-12-01)
 
 
