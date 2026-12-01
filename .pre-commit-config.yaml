@@ -1,7 +1,14 @@
-# Same check as `mvn verify` in CI, so a commit fails here before it fails there.
+# Same checks as `mvn verify` in CI, so a commit fails here before it fails there.
+# Formatting problems: run `mvn spotless:apply`.
 repos:
   - repo: local
     hooks:
+      - id: spotless
+        name: spotless (palantir-java-format)
+        entry: mvn -q -B spotless:check
+        language: system
+        pass_filenames: false
+        files: '(\.java|^pom\.xml)$'
       - id: checkstyle
         name: checkstyle (declaration order)
         entry: mvn -q -B checkstyle:check
