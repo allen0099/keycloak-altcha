@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame (GitHub reads this file too).
+# Locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: format the code with palantir-java-format
+faa158ddd87396ff1c2ff767fc1d5289f4c8f3e5
