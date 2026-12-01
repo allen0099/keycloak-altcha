@@ -1,0 +1,55 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go to [private vulnerability reporting](https://github.com/allen0099/keycloak-altcha/security/advisories/new), not here.
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: input
+    id: keycloak-version
+    attributes:
+      label: Keycloak version
+      placeholder: "26.8.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Built-in challenge
+        - GateCHA server
+    validations:
+      required: true
+  - type: input
+    id: theme
+    attributes:
+      label: Login theme and widget version
+      description: For example a FreeMarker theme or Keycloakify, and the `altcha` npm version.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Steps to reproduce, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Authenticator config
+      description: The ALTCHA step's config. Leave out the verify secret.
+      render: json
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and events
+      description: Keycloak log lines mentioning altcha, and the related LOGIN_ERROR or RESET_PASSWORD_ERROR events.
+      render: text
