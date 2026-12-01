@@ -1,0 +1,10 @@
+# Same check as `mvn verify` in CI, so a commit fails here before it fails there.
+repos:
+  - repo: local
+    hooks:
+      - id: checkstyle
+        name: checkstyle (declaration order)
+        entry: mvn -q -B checkstyle:check
+        language: system
+        pass_filenames: false
+        files: '(\.java|^pom\.xml|^checkstyle\.xml)$'
