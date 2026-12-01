@@ -113,7 +113,8 @@ final class GatechaServer {
         if (root.path("signature").asText("").isEmpty()) {
             return false;
         }
-        if (root.path("challenge").asText("").isEmpty() || root.path("salt").asText("").isEmpty()) {
+        if (root.path("challenge").asText("").isEmpty()
+                || root.path("salt").asText("").isEmpty()) {
             return false;
         }
         if (root.path("number").asLong(-1) < 0) {
@@ -174,8 +175,7 @@ final class GatechaServer {
     /** Digest of the payload, used when no challenge can be read from it. */
     static String fingerprint(String payload) {
         try {
-            return HEX.formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(payload.getBytes(StandardCharsets.UTF_8)));
+            return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(payload.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

@@ -6,11 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.io.InputStreamReader;
 import java.util.Map;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
@@ -28,7 +27,8 @@ class AltchaTest {
         byte[] nonce = HEX.parseHex(p.path("nonce").asText());
         byte[] salt = HEX.parseHex(p.path("salt").asText());
         for (long c = 0; ; c++) {
-            String key = HEX.formatHex(Altcha.deriveKey(nonce, salt, c, p.path("cost").asInt()));
+            String key = HEX.formatHex(
+                    Altcha.deriveKey(nonce, salt, c, p.path("cost").asInt()));
             if (key.startsWith(p.path("keyPrefix").asText())) {
                 return payload(p.path("nonce").asText(), c, key);
             }
@@ -36,8 +36,8 @@ class AltchaTest {
     }
 
     static String payload(String nonce, long counter, String key) {
-        String json = "{\"challenge\":{\"parameters\":{\"nonce\":\"" + nonce + "\"}},"
-                + "\"solution\":{\"counter\":" + counter + ",\"derivedKey\":\"" + key + "\"}}";
+        String json = "{\"challenge\":{\"parameters\":{\"nonce\":\"" + nonce + "\"}}," + "\"solution\":{\"counter\":"
+                + counter + ",\"derivedKey\":\"" + key + "\"}}";
         return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -81,10 +81,9 @@ class AltchaTest {
     @Test
     void externalModeNeedsBothAServerUrlAndAnApiKey() {
         assertFalse(AltchaStep.external(null));
-        assertFalse(AltchaStep.external(new AltchaConfigModelStub(Map.of(
-                AltchaStep.SERVER_URL, "https://captcha.example.com"))));
-        assertFalse(AltchaStep.external(new AltchaConfigModelStub(Map.of(
-                AltchaStep.API_KEY, "gk_test"))));
+        assertFalse(AltchaStep.external(
+                new AltchaConfigModelStub(Map.of(AltchaStep.SERVER_URL, "https://captcha.example.com"))));
+        assertFalse(AltchaStep.external(new AltchaConfigModelStub(Map.of(AltchaStep.API_KEY, "gk_test"))));
         assertTrue(AltchaStep.external(new AltchaConfigModelStub(Map.of(
                 AltchaStep.SERVER_URL, "https://captcha.example.com",
                 AltchaStep.API_KEY, "gk_test"))));

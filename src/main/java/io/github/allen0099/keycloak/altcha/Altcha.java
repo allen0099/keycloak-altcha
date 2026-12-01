@@ -76,8 +76,8 @@ public final class Altcha {
         }
         // the record carries the settings in force at issue time, so changing them never breaks
         // a page that is already open
-        String record = String.join(":", nonce, salt, Long.toString(expiresAt), settings.keyPrefix(),
-                Integer.toString(settings.cost()));
+        String record = String.join(
+                ":", nonce, salt, Long.toString(expiresAt), settings.keyPrefix(), Integer.toString(settings.cost()));
         return new Issued(json, record);
     }
 
@@ -98,7 +98,8 @@ public final class Altcha {
             }
             JsonNode root = JSON.readTree(Base64.getDecoder().decode(payload));
             // parameters echoed by the client are ignored except to match the nonce we issued
-            if (!nonce.equals(root.path("challenge").path("parameters").path("nonce").asText())) {
+            if (!nonce.equals(
+                    root.path("challenge").path("parameters").path("nonce").asText())) {
                 return false;
             }
             JsonNode solution = root.path("solution");
@@ -119,7 +120,10 @@ public final class Altcha {
     /** Same derivation as the widget: SHA-256^cost(salt || nonce || uint32be(counter)). */
     static byte[] deriveKey(byte[] nonce, byte[] salt, long counter, int cost) throws NoSuchAlgorithmException {
         byte[] key = ByteBuffer.allocate(salt.length + nonce.length + 4)
-                .put(salt).put(nonce).putInt((int) counter).array();
+                .put(salt)
+                .put(nonce)
+                .putInt((int) counter)
+                .array();
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         for (int i = 0; i < Math.max(1, cost); i++) {
             key = sha.digest(key);

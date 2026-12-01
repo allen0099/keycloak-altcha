@@ -24,12 +24,14 @@ final class AltchaStep {
     static final String ATTRIBUTE = "altchaChallenge";
     /** Message key shown when the check fails; bundled in theme-resources/messages. */
     static final String ERROR_MESSAGE = "altchaFailed";
+
     static final String EVENT_ERROR = "invalid_captcha";
     /**
      * Event detail set when a challenge is solved, so whatever event the request ends with (LOGIN,
      * LOGIN_ERROR, SEND_RESET_PASSWORD...) shows it got past the captcha. Absent when ALTCHA is off.
      */
     static final String EVENT_DETAIL = "altcha";
+
     static final String EVENT_DETAIL_PASSED = "passed";
 
     static final String ENABLED = "altchaEnabled";
@@ -50,25 +52,49 @@ final class AltchaStep {
     // bundle, which includes this jar's theme-resources/messages. (Factory display type and help
     // text are not translated by the admin console, so those stay English literals.)
     static final List<ProviderConfigProperty> CONFIG_PROPERTIES = ProviderConfigurationBuilder.create()
-            .property().name(ENABLED).type(ProviderConfigProperty.BOOLEAN_TYPE)
-            .label("altchaEnabledLabel").helpText("altchaEnabledHelp")
-            .defaultValue("true").add()
-            .property().name(DIFFICULTY).type(ProviderConfigProperty.LIST_TYPE)
-            .label("altchaDifficultyLabel").helpText("altchaDifficultyHelp")
+            .property()
+            .name(ENABLED)
+            .type(ProviderConfigProperty.BOOLEAN_TYPE)
+            .label("altchaEnabledLabel")
+            .helpText("altchaEnabledHelp")
+            .defaultValue("true")
+            .add()
+            .property()
+            .name(DIFFICULTY)
+            .type(ProviderConfigProperty.LIST_TYPE)
+            .label("altchaDifficultyLabel")
+            .helpText("altchaDifficultyHelp")
             .options("3", "4")
-            .defaultValue(Integer.toString(Altcha.Settings.DEFAULT.difficulty())).add()
-            .property().name(COST).type(ProviderConfigProperty.INTEGER_TYPE)
-            .label("altchaCostLabel").helpText("altchaCostHelp")
-            .defaultValue(Altcha.Settings.DEFAULT.cost()).add()
-            .property().name(TTL).type(ProviderConfigProperty.INTEGER_TYPE)
-            .label("altchaTtlLabel").helpText("altchaTtlHelp")
-            .defaultValue(Altcha.Settings.DEFAULT.ttlSeconds()).add()
-            .property().name(SERVER_URL).type(ProviderConfigProperty.STRING_TYPE)
-            .label("altchaServerUrlLabel").helpText("altchaServerUrlHelp")
-            .defaultValue("").add()
-            .property().name(API_KEY).type(ProviderConfigProperty.STRING_TYPE)
-            .label("altchaApiKeyLabel").helpText("altchaApiKeyHelp")
-            .defaultValue("").add()
+            .defaultValue(Integer.toString(Altcha.Settings.DEFAULT.difficulty()))
+            .add()
+            .property()
+            .name(COST)
+            .type(ProviderConfigProperty.INTEGER_TYPE)
+            .label("altchaCostLabel")
+            .helpText("altchaCostHelp")
+            .defaultValue(Altcha.Settings.DEFAULT.cost())
+            .add()
+            .property()
+            .name(TTL)
+            .type(ProviderConfigProperty.INTEGER_TYPE)
+            .label("altchaTtlLabel")
+            .helpText("altchaTtlHelp")
+            .defaultValue(Altcha.Settings.DEFAULT.ttlSeconds())
+            .add()
+            .property()
+            .name(SERVER_URL)
+            .type(ProviderConfigProperty.STRING_TYPE)
+            .label("altchaServerUrlLabel")
+            .helpText("altchaServerUrlHelp")
+            .defaultValue("")
+            .add()
+            .property()
+            .name(API_KEY)
+            .type(ProviderConfigProperty.STRING_TYPE)
+            .label("altchaApiKeyLabel")
+            .helpText("altchaApiKeyHelp")
+            .defaultValue("")
+            .add()
             .build();
 
     private AltchaStep() {}
@@ -98,8 +124,7 @@ final class AltchaStep {
         if (external(config)) {
             // The widget fetches the challenge from the GateCHA server itself.
             context.getAuthenticationSession().removeAuthNote(NOTE);
-            context.form().setAttribute(
-                    ATTRIBUTE, GatechaServer.challengeUrl(serverUrl(config), apiKey(config)));
+            context.form().setAttribute(ATTRIBUTE, GatechaServer.challengeUrl(serverUrl(config), apiKey(config)));
             return;
         }
         warnIfServerUrlIsUnusable(config);
@@ -121,8 +146,7 @@ final class AltchaStep {
             passed = GatechaServer.verify(serverUrl(config), apiKey(config), payload, now())
                     && context.getSession()
                             .singleUseObjects()
-                            .putIfAbsent(
-                                    NOTE + ":gatecha:" + GatechaServer.replayKey(payload), MAX_TTL);
+                            .putIfAbsent(NOTE + ":gatecha:" + GatechaServer.replayKey(payload), MAX_TTL);
         } else {
             warnIfServerUrlIsUnusable(config);
             String record = context.getAuthenticationSession().getAuthNote(NOTE);

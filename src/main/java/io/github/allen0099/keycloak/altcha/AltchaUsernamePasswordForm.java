@@ -37,8 +37,10 @@ public class AltchaUsernamePasswordForm extends UsernamePasswordForm {
 
     /** Same test as super's action uses to route a post to the passkey (conditional WebAuthn) authenticator. */
     private boolean isPasskeySubmission(MultivaluedMap<String, String> formData) {
-        return webauthnAuth != null && webauthnAuth.isPasskeysEnabled()
-                && (formData.containsKey(WebAuthnConstants.AUTHENTICATOR_DATA) || formData.containsKey(WebAuthnConstants.ERROR));
+        return webauthnAuth != null
+                && webauthnAuth.isPasskeysEnabled()
+                && (formData.containsKey(WebAuthnConstants.AUTHENTICATOR_DATA)
+                        || formData.containsKey(WebAuthnConstants.ERROR));
     }
 
     // Every page super renders goes through one of these two. context.form() is cached per

@@ -31,6 +31,7 @@ class GatechaServerTest {
 
     /** A GateCHA stand-in: answers the verify endpoint like GateCHA does. */
     private HttpServer server;
+
     private String baseUrl;
     private final AtomicInteger verifyCalls = new AtomicInteger();
     private final AtomicReference<String> lastBody = new AtomicReference<>();
@@ -83,22 +84,29 @@ class GatechaServerTest {
 
     @Test
     void urlsPointAtTheGatechaEndpoints() {
-        assertEquals("https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
+        assertEquals(
+                "https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
                 GatechaServer.challengeUrl("https://captcha.example.com", "gk_1"));
-        assertEquals("https://captcha.example.com/api/v1/verify?apiKey=gk_1",
+        assertEquals(
+                "https://captcha.example.com/api/v1/verify?apiKey=gk_1",
                 GatechaServer.verifyUrl("https://captcha.example.com", "gk_1"));
-        assertEquals("https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
+        assertEquals(
+                "https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
                 GatechaServer.challengeUrl("https://captcha.example.com/", "gk_1"));
         // a full challenge endpoint is accepted as well
-        assertEquals("https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
+        assertEquals(
+                "https://captcha.example.com/api/v1/challenge?apiKey=gk_1",
                 GatechaServer.challengeUrl("https://captcha.example.com/api/v1/challenge", "gk_1"));
-        assertEquals("https://captcha.example.com/api/v1/verify?apiKey=gk_1",
+        assertEquals(
+                "https://captcha.example.com/api/v1/verify?apiKey=gk_1",
                 GatechaServer.verifyUrl("https://captcha.example.com/api/v1/challenge", "gk_1"));
         // a subpath deployment keeps its prefix
-        assertEquals("https://example.com/captcha/api/v1/challenge?apiKey=gk_1",
+        assertEquals(
+                "https://example.com/captcha/api/v1/challenge?apiKey=gk_1",
                 GatechaServer.challengeUrl("https://example.com/captcha", "gk_1"));
         // no key, no query
-        assertEquals("https://captcha.example.com/api/v1/challenge",
+        assertEquals(
+                "https://captcha.example.com/api/v1/challenge",
                 GatechaServer.challengeUrl("https://captcha.example.com", ""));
     }
 
@@ -143,8 +151,8 @@ class GatechaServerTest {
 
     @Test
     void anExpiryTooFarInTheFutureIsRejected() throws Exception {
-        assertFalse(GatechaServer.verify(
-                        baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL + 1, "s"), NOW),
+        assertFalse(
+                GatechaServer.verify(baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL + 1, "s"), NOW),
                 "longer than allowed");
         assertFalse(GatechaServer.verify(baseUrl, "gk_1", payload(NOW - 1, "s"), NOW), "expired");
         assertEquals(0, verifyCalls.get());
@@ -152,8 +160,7 @@ class GatechaServerTest {
 
     @Test
     void anExpiryWithinTheAllowedRangeIsAccepted() throws Exception {
-        assertTrue(GatechaServer.verify(
-                baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL, "s"), NOW));
+        assertTrue(GatechaServer.verify(baseUrl, "gk_1", payload(NOW + AltchaStep.MAX_TTL, "s"), NOW));
     }
 
     @Test
@@ -167,8 +174,8 @@ class GatechaServerTest {
 
     @Test
     void anUnsignedPayloadIsRejected() throws Exception {
-        String json = "{\"algorithm\":\"SHA-256\",\"challenge\":\"abc\",\"number\":1,"
-                + "\"salt\":\"a1b2?expires=" + (NOW + 60) + "&\",\"signature\":\"\"}";
+        String json = "{\"algorithm\":\"SHA-256\",\"challenge\":\"abc\",\"number\":1," + "\"salt\":\"a1b2?expires="
+                + (NOW + 60) + "&\",\"signature\":\"\"}";
         String payload = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
         assertFalse(GatechaServer.verify(baseUrl, "gk_1", payload, NOW), "unsigned");
         assertEquals(0, verifyCalls.get());

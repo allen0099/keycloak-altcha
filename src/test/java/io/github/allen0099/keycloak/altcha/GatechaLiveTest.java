@@ -34,7 +34,9 @@ class GatechaLiveTest {
         HttpClient client = HttpClient.newHttpClient();
 
         HttpResponse<String> challengeResponse = client.send(
-                HttpRequest.newBuilder(URI.create(base + "/api/v1/challenge?apiKey=" + apiKey)).GET().build(),
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/challenge?apiKey=" + apiKey))
+                        .GET()
+                        .build(),
                 HttpResponse.BodyHandlers.ofString());
         System.out.println("challenge: " + challengeResponse.body());
         JsonNode challenge = JSON.readTree(challengeResponse.body());
@@ -46,8 +48,7 @@ class GatechaLiveTest {
         // what the widget does for a v1 challenge: find the counter whose hash is the challenge
         long number = -1;
         for (long c = 0; c <= challenge.path("maxNumber").asLong(100000); c++) {
-            byte[] digest = MessageDigest.getInstance(algorithm)
-                    .digest((salt + c).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance(algorithm).digest((salt + c).getBytes(StandardCharsets.UTF_8));
             if (HEX.formatHex(digest).equals(expected)) {
                 number = c;
                 break;
@@ -56,8 +57,8 @@ class GatechaLiveTest {
         System.out.println("solved number: " + number);
         assertTrue(number >= 0, "solved");
 
-        String json = "{\"algorithm\":\"" + algorithm + "\",\"challenge\":\"" + expected + "\",\"number\":"
-                + number + ",\"salt\":\"" + salt + "\",\"signature\":\"" + signature + "\",\"took\":1}";
+        String json = "{\"algorithm\":\"" + algorithm + "\",\"challenge\":\"" + expected + "\",\"number\":" + number
+                + ",\"salt\":\"" + salt + "\",\"signature\":\"" + signature + "\",\"took\":1}";
         String payload = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
         System.out.println("payload: " + payload);
 
