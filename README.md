@@ -145,6 +145,12 @@ rejects the challenge as too long-lived.
 For the browser to fetch the challenge, GateCHA has to allow the login page's origin (its
 `GATECHA_CORS_ALLOW_ALL` or per-key domain settings). Keycloak has to reach the verify endpoint.
 
+**The step fails closed.** While GateCHA is unreachable, the widget cannot fetch a challenge and
+Keycloak cannot verify a payload, so nobody can log in or reset a password through a flow with
+this step. Keycloak waits up to 8 seconds (3 s connect, 5 s response) for the verify call on every
+submit. Run GateCHA with the same availability as Keycloak, or clear `altchaServerUrl` to fall back
+to the built-in challenge during an outage.
+
 The widget 3.x solves GateCHA's v1 challenges: it recognises a challenge in the v1 format
 (`challenge`, `salt`, `maxNumber`, `signature`), solves it with a string counter and submits the
 v1 payload (`algorithm`, `challenge`, `number`, `salt`, `signature`) that GateCHA expects.
