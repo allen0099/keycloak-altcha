@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.2](https://github.com/allen0099/keycloak-altcha/compare/v0.3.1...v0.3.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** update keycloak to v26.8.3 ([#21](https://github.com/allen0099/keycloak-altcha/issues/21)) ([5a54844](https://github.com/allen0099/keycloak-altcha/commit/5a54844d33d38722cf0a9457c0179020ed11d480))
+* **deps:** update keycloak to v26.8.4 ([#23](https://github.com/allen0099/keycloak-altcha/issues/23)) ([d5c3ca5](https://github.com/allen0099/keycloak-altcha/commit/d5c3ca5a1a04053eb1740741ce72633f25f1fb3a))
+
+
+### Documentation
+
+* add community health files ([1e580fb](https://github.com/allen0099/keycloak-altcha/commit/1e580fb85dc27301943709f183947cd75d753494))
+
 ## [0.3.1](https://github.com/allen0099/keycloak-altcha/compare/v0.3.0...v0.3.1) (2026-12-01)
 
 
